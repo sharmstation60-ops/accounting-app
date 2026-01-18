@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>شيت الحسابات الذكي - الإصدار الاحترافي</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & Babel -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/11.1.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.1.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;700;900&display=swap');
+        body { font-family: 'Noto Sans Arabic', sans-serif; }
+        .dir-ltr { direction: ltr; text-align: left; }
+    </style>
+</head>
+<body class="bg-slate-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // --- Firebase Initialization Guard ---
+        const getFirebaseConfig = () => {
+            try {
+                if (typeof __firebase_config !== 'undefined') {
+                    return JSON.parse(__firebase_config);
+                }
+            } catch (e) { console.error("Config parse error"); }
+            return null;
+        };
+
+        const config = getFirebaseConfig();
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'tourism-manager-pro';
+        
+        // Initialize Firebase only if config exists and is valid
+        let db = null;
+        let auth = null;
+
+        if (config && config.apiKey && config.apiKey !== "YOUR_API_KEY") {
+            if (!firebase.apps.length) {
+                firebase.initializeApp(config);
+            }
+            db = firebase.firestore();
+            auth = firebase.auth();
+        }
+
+        const Icons = {
+            Plus: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>,
+            Trash: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>,
+            Brain: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>,
+            Magic: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>,
+            Check: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"/></svg>,
+            User: () => <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>,
+            Alert: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        };
+
+        const App = () => {
+            const [user, setUser] = useState(null);
+            const [transactions, setTransactions] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(null);
+            const [editingId, setEditingId] = useState(null);
+            const [showSmartParser, setShowSmartParser] = useState(false);
+
+            const [formData, setFormData] = useState({
+                date: new Date().toISOString().split('T')[0],
+                description: '', personName: '', amount: '', type: 'income', currency: 'EGP', status: 'pending'
+            });
+
+            const currencies = {
+                EGP: { label: 'جنية مصري', symbol: 'ج.م' },
+                USD: { label: 'دولار أمريكي', symbol: '$' },
+                EUR: { label: 'يورو', symbol: '€' }
+            };
+
+            // --- Auth Logic ---
+            useEffect(() => {
+                if (!auth) {
+                    setLoading(false);
+                    setError("تنبيه: تعمل الآن في وضع المعاينة (بدون حفظ سحابي) بسبب عدم توفر مفاتيح Firebase.");
+                    return;
+                }
+
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await auth.signInWithCustomToken(__initial_auth_token);
+                        } else {
+                            await auth.signInAnonymously();
+                        }
+                    } catch (e) {
+                        console.error("Auth failed:", e);
+                        setError("خطأ في الاتصال بالسحابة. سيتم عرض البيانات محلياً فقط.");
+                    }
+                };
+
+                initAuth();
+                const unsubscribe = auth.onAuthStateChanged(u => setUser(u));
+                return () => unsubscribe();
+            }, []);
+
+            // --- Firestore Data Sync ---
+            useEffect(() => {
+                if (!db || !user) return;
+
+                const path = `/artifacts/${appId}/public/data/transactions`;
+                const unsubscribe = db.collection(path)
+                    .onSnapshot(snapshot => {
+                        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                        data.sort((a, b) => new Date(b.date) - new Date(a.date));
+                        setTransactions(data);
+                        setLoading(false);
+                    }, err => {
+                        console.error("Sync error:", err);
+                        setLoading(false);
+                    });
+                
+                return () => unsubscribe();
+            }, [user]);
+
+            const calculateTotals = () => {
+                const totals = {
+                    EGP: { income: 0, expense: 0, balance: 0, pending: 0 },
+                    USD: { income: 0, expense: 0, balance: 0, pending: 0 },
+                    EUR: { income: 0, expense: 0, balance: 0, pending: 0 }
+                };
+                transactions.forEach(t => {
+                    const amt = Number(t.amount) || 0;
+                    const curr = t.currency || 'EGP';
+                    if (t.type === 'income' || t.type === 'loan_repayment') {
+                        if (t.status === 'received') totals[curr].income += amt;
+                        else totals[curr].pending += amt;
+                    } else {
+                        totals[curr].expense += amt;
+                    }
+                    totals[curr].balance = totals[curr].income - totals[curr].expense;
+                });
+                return totals;
+            };
+
+            const totals = calculateTotals();
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!db || !user) {
+                    // Local demo mode logic
+                    const newEntry = { ...formData, id: Date.now().toString(), amount: Number(formData.amount) };
+                    setTransactions([newEntry, ...transactions]);
+                    resetForm();
+                    return;
+                }
+
+                try {
+                    const path = `/artifacts/${appId}/public/data/transactions`;
+                    const data = {
+                        ...formData,
+                        amount: Number(formData.amount),
+                        status: (formData.type === 'expense' || formData.type === 'loan') ? 'received' : 'pending'
+                    };
+
+                    if (editingId) {
+                        await db.collection(path).doc(editingId).update(data);
+                        setEditingId(null);
+                    } else {
+                        await db.collection(path).add(data);
+                    }
+                    resetForm();
+                } catch (e) {
+                    console.error("Save error:", e);
+                }
+            };
+
+            const resetForm = () => {
+                setFormData({ date: new Date().toISOString().split('T')[0], description: '', personName: '', amount: '', type: 'income', currency: 'EGP', status: 'pending' });
+            };
+
+            const markAsReceived = async (id) => {
+                if (!db) return;
+                await db.collection(`/artifacts/${appId}/public/data/transactions`).doc(id).update({ status: 'received' });
+            };
+
+            const handleDelete = async (id) => {
+                if (!confirm("هل أنت متأكد من الحذف؟")) return;
+                if (!db) {
+                    setTransactions(transactions.filter(t => t.id !== id));
+                    return;
+                }
+                await db.collection(`/artifacts/${appId}/public/data/transactions`).doc(id).delete();
+            };
+
+            return (
+                <div className="min-h-screen pb-12">
+                    <header className="bg-indigo-950 text-white p-5 shadow-xl sticky top-0 z-30 border-b border-indigo-800">
+                        <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+                            <h1 className="text-2xl font-black flex items-center gap-3">
+                                <div className="bg-indigo-500 p-2 rounded-lg shadow-inner"><Icons.Brain /></div>
+                                شيت الحسابات السحابي
+                            </h1>
+                            <div className="flex gap-2">
+                                <button onClick={() => setShowSmartParser(!showSmartParser)} className="bg-amber-500 hover:bg-amber-600 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg transition-all active:scale-95">
+                                    <Icons.Magic /> إدخال ذكي
+                                </button>
+                                <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold ${user ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                                    <div className={`w-2 h-2 rounded-full ${user ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></div>
+                                    {user ? 'متصل بالسحابة' : 'وضع محلي'}
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-6xl mx-auto p-4 space-y-6">
+                        {error && (
+                            <div className="bg-amber-50 border-r-4 border-amber-500 p-4 rounded-xl flex items-start gap-3 animate-bounce">
+                                <div className="text-amber-500"><Icons.Alert /></div>
+                                <div>
+                                    <p className="text-sm font-bold text-amber-800">{error}</p>
+                                    <p className="text-[10px] text-amber-600">التغييرات الحالية ستفقد عند إغلاق المتصفح إلا إذا قمت بربط Firebase.</p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Summary Cards */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                            {['EGP', 'USD', 'EUR'].map(curr => (
+                                <div key={curr} className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 relative overflow-hidden group hover:shadow-md transition-all">
+                                    <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-50 rounded-full -mr-12 -mt-12 transition-transform group-hover:scale-110"></div>
+                                    <span className="text-[10px] text-indigo-400 font-black block mb-2 uppercase tracking-widest relative z-10">{currencies[curr].label}</span>
+                                    <div className="flex justify-between items-end relative z-10">
+                                        <span className="text-3xl font-black text-slate-800 dir-ltr">{totals[curr].balance.toLocaleString()} <span className="text-xs text-slate-400">{currencies[curr].symbol}</span></span>
+                                        <div className="text-left">
+                                            <div className="text-[11px] text-green-600 font-bold">وارد: {totals[curr].income.toLocaleString()}</div>
+                                            <div className="text-[11px] text-red-500 font-bold">صرف: {totals[curr].expense.toLocaleString()}</div>
+                                        </div>
+                                    </div>
+                                    {totals[curr].pending > 0 && (
+                                        <div className="mt-4 flex items-center justify-between text-[10px] bg-amber-50 text-amber-700 p-2 rounded-lg font-bold border border-amber-100">
+                                            <span>تحصيلات معلقة:</span>
+                                            <span className="dir-ltr">{totals[curr].pending.toLocaleString()} {currencies[curr].symbol}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Input Form */}
+                        <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+                            <h3 className="text-sm font-black text-slate-700 mb-5 flex items-center gap-2">
+                                <span className="w-2 h-6 bg-indigo-600 rounded-full"></span>
+                                {editingId ? "تعديل العملية الحالية" : "تسجيل معاملة مالية جديدة"}
+                            </h3>
+                            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                                <div className="md:col-span-2">
+                                    <label className="text-[10px] text-slate-400 block mb-1.5 font-bold mr-1">التاريخ</label>
+                                    <input type="date" value={formData.date} onChange={e => setFormData({...formData, date:e.target.value})} className="w-full p-3 text-sm bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all font-bold" required />
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="text-[10px] text-slate-400 block mb-1.5 font-bold mr-1">النوع</label>
+                                    <select value={formData.type} onChange={e => setFormData({...formData, type:e.target.value})} className="w-full p-3 text-sm bg-slate-50 border-none rounded-xl outline-none cursor-pointer font-bold focus:ring-2 focus:ring-indigo-500">
+                                        <option value="income">تحصيل رحلة</option>
+                                        <option value="expense">مصروف تشغيل</option>
+                                        <option value="loan">سلفة</option>
+                                        <option value="loan_repayment">سداد سلفة</option>
+                                    </select>
+                                </div>
+                                <div className="md:col-span-4">
+                                    <label className="text-[10px] text-slate-400 block mb-1.5 font-bold mr-1">البيان والاسم</label>
+                                    <div className="flex gap-2">
+                                        <input type="text" placeholder="ما هي المعاملة؟" value={formData.description} onChange={e => setFormData({...formData, description:e.target.value})} className="w-2/3 p-3 text-sm bg-slate-50 border-none rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold" required />
+                                        <input type="text" placeholder="الاسم" value={formData.personName} onChange={e => setFormData({...formData, personName:e.target.value})} className="w-1/3 p-3 text-sm bg-slate-50 border-none rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold" />
+                                    </div>
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="text-[10px] text-slate-400 block mb-1.5 font-bold mr-1">المبلغ والعملة</label>
+                                    <div className="flex gap-2">
+                                        <input type="number" step="0.01" value={formData.amount} onChange={e => setFormData({...formData, amount:e.target.value})} className="w-2/3 p-3 text-sm bg-slate-50 border-none rounded-xl font-black outline-none focus:ring-2 focus:ring-indigo-500" required />
+                                        <select value={formData.currency} onChange={e => setFormData({...formData, currency:e.target.value})} className="w-1/3 p-2 text-xs bg-indigo-50 border-none rounded-xl font-black text-indigo-700 outline-none">
+                                            <option>EGP</option><option>USD</option><option>EUR</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div className="md:col-span-2">
+                                    <button type="submit" className={`w-full text-white p-3.5 rounded-xl shadow-lg transition-all font-bold text-sm flex justify-center items-center gap-2 active:scale-95 ${editingId ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                                        <Icons.Plus /> {editingId ? "تحديث" : "حفظ المعاملة"}
+                                    </button>
+                                </div>
+                            </form>
+                            {editingId && (
+                                <button onClick={() => {setEditingId(null); resetForm()}} className="mt-3 text-[10px] text-red-500 font-bold hover:underline">إلغاء التعديل</button>
+                            )}
+                        </div>
+
+                        {/* Data Table */}
+                        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+                            <div className="p-5 border-b border-slate-50 flex justify-between items-center">
+                                <h4 className="text-xs font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                                    سجل الحركات المالية
+                                    <span className="bg-slate-100 text-slate-400 py-0.5 px-2 rounded-full text-[9px]">{transactions.length}</span>
+                                </h4>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-right text-sm">
+                                    <thead className="bg-slate-50/50 text-slate-400 font-bold text-[10px] uppercase">
+                                        <tr>
+                                            <th className="p-5">التاريخ</th>
+                                            <th className="p-5">البيان</th>
+                                            <th className="p-5">المبلغ</th>
+                                            <th className="p-5">الحالة</th>
+                                            <th className="p-5 text-center">إجراء</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-50">
+                                        {loading ? (
+                                            <tr><td colSpan="5" className="p-10 text-center text-slate-400 italic">جارِ تحميل البيانات من السحابة...</td></tr>
+                                        ) : transactions.length === 0 ? (
+                                            <tr><td colSpan="5" className="p-10 text-center text-slate-300 italic">لا توجد حركات مسجلة حالياً.</td></tr>
+                                        ) : transactions.map(t => (
+                                            <tr key={t.id} className="hover:bg-indigo-50/30 transition-all group">
+                                                <td className="p-5 text-slate-400 text-[11px] font-bold">{t.date}</td>
+                                                <td className="p-5">
+                                                    <div className="font-bold text-slate-700">{t.description}</div>
+                                                    {t.personName && <div className="text-[10px] text-indigo-400 flex items-center gap-1 font-bold mt-1"><Icons.User /> {t.personName}</div>}
+                                                </td>
+                                                <td className={`p-5 font-black dir-ltr text-lg ${(t.type === 'income' || t.type === 'loan_repayment') ? 'text-green-600' : 'text-red-500'}`}>
+                                                    <span className="text-[10px] font-bold mr-1">{currencies[t.currency || 'EGP'].symbol}</span>
+                                                    {Number(t.amount).toLocaleString()}
+                                                </td>
+                                                <td className="p-5">
+                                                    <span className={`text-[10px] px-3 py-1 rounded-full font-black shadow-sm ${t.status === 'received' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700 border border-amber-200'}`}>
+                                                        {t.status === 'received' ? 'مكتمل' : 'انتظار'}
+                                                    </span>
+                                                </td>
+                                                <td className="p-5 flex justify-center gap-3 opacity-0 group-hover:opacity-100 transition-all">
+                                                    {t.status === 'pending' && (
+                                                        <button onClick={() => markAsReceived(t.id)} className="text-green-600 hover:bg-green-100 p-2 rounded-xl transition-colors" title="تم التحصيل">
+                                                            <Icons.Check />
+                                                        </button>
+                                                    )}
+                                                    <button onClick={() => {setEditingId(t.id); setFormData(t)}} className="text-indigo-400 hover:bg-indigo-100 p-2 rounded-xl transition-colors" title="تعديل">
+                                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                                                    </button>
+                                                    <button onClick={() => handleDelete(t.id)} className="text-red-300 hover:text-red-600 p-2 rounded-xl transition-colors" title="حذف">
+                                                        <Icons.Trash />
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
